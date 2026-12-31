@@ -64,6 +64,14 @@ jobs:
           curl -fsSL "$URL" -o $A/assets/three.min.js
           sed -i "s#$URL#three.min.js#g" $A/assets/index.html
 
+          # icono de la app: icono.png en el repositorio
+          ICONO=""
+          if [ -f icono.png ]; then
+            mkdir -p $A/res/drawable-nodpi
+            cp icono.png $A/res/drawable-nodpi/icono.png
+            ICONO='android:icon="@drawable/icono"'
+          fi
+
           cat > android/settings.gradle <<'FIN'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -111,6 +119,7 @@ jobs:
             </application>
           </manifest>
           FIN
+          sed -i "s#<application #<application $ICONO #" $A/AndroidManifest.xml
 
           cat > $A/java/com/killcoloso/juego/MainActivity.java <<'FIN'
           package com.killcoloso.juego;
