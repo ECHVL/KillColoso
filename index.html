@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+<title>El Coloso</title>
+<style>
+html,body{margin:0;height:100%;background:#12151d;color:#fff;font-family:system-ui,sans-serif;overflow:hidden;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+input{-webkit-user-select:text;user-select:text}
+#app{position:relative;display:flex;flex-direction:column;height:100%;max-width:520px;margin:0 auto}
+#stage{position:relative;flex:1;min-height:0;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#boss{position:absolute;top:8px;left:10px;right:10px}
+#bossName{font-size:13px;font-weight:700;text-shadow:0 1px 3px #000;display:flex;justify-content:space-between}
+#bossBar{height:12px;background:#0008;border-radius:6px;overflow:hidden;margin-top:3px}
+#bossFill{height:100%;width:100%;background:linear-gradient(#ff8a5b,#e03a3a)}
+#log{position:absolute;top:50px;left:10px;right:84px;font-size:13px;line-height:1.35;text-shadow:0 1px 3px #000,0 0 6px #000;pointer-events:none}
+#modoBadge{position:absolute;top:50px;right:10px;font-size:12px;padding:4px 9px;border-radius:14px;background:#000a;font-weight:700}
+#bubble{position:absolute;display:none;transform:translate(-50%,-100%);max-width:70%;background:#fff;color:#111;padding:7px 11px;border-radius:12px;font-size:13px;font-weight:600;text-align:center;pointer-events:none}
+#endOverlay{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0009;z-index:10}
+#endTitle{font-size:24px;font-weight:900;text-shadow:0 2px 8px #000}
+#restartBtn{font-size:16px;padding:12px 22px;border-radius:12px;border:0;background:#ffd54a;color:#222;font-weight:800}
+#bar{display:flex;gap:8px;padding:10px;background:#12151d}
+#txt{flex:1;min-width:0;font-size:16px;padding:12px 14px;border-radius:12px;border:2px solid #46537f;background:#1e2436;color:#fff;outline:none}
+#go{font-size:16px;padding:0 18px;border-radius:12px;border:0;background:#ffd54a;font-weight:800;color:#222}
+/* Android: barras del sistema, muesca y toques */
+#app{box-sizing:border-box;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
+*{-webkit-tap-highlight-color:transparent}
+</style>
+</head>
+<body>
+<script src="carga.js"></script>
+<div id="app">
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="boss"><div id="bossName"><span>🤖 El Coloso</span><span id="bossPct">100%</span></div><div id="bossBar"><div id="bossFill"></div></div></div>
+    <div id="log"></div>
+    <div id="modoBadge">LOCAL</div>
+    <div id="bubble"></div>
+    <div id="endOverlay">
+      <div id="endTitle">🏆 ¡Coloso Derrotado!</div>
+      <button id="restartBtn">Reiniciar batalla</button>
+    </div>
+  </div>
+  <div id="bar">
+    <input id="txt" type="text" placeholder="Invoca algo o habla con el Coloso…" autocomplete="off" enterkeyhint="send" autocapitalize="off" spellcheck="false">
+    <button id="go">Enviar</button>
+  </div>
+</div>
+
+<!-- Usa three.min.js local (sin internet); si no está, lo baja del CDN -->
+<script src="three.min.js"></script>
+<script>window.THREE || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>')</script>
+<script src="entidades/godzilla.js"></script>
+<script src="entidades/gigantes/kingkong.js"></script>
+<script src="entidades/hulk.js"></script>
+<script src="entidades/ovni.js"></script>
+<script src="entidades/gigantes/kraken.js"></script>
+<script src="entidades/terror/pennywise.js"></script>
+<script src="entidades/tanque.js"></script>
+<script src="entidades/esqueletos.js"></script>
+<script src="entidades/desastres_naturales/terremoto.js"></script>
+<script src="entidades/dinosaurio.js"></script>
+<script src="entidades/terror/sirenhead.js"></script>
+<script src="entidades/zeus.js"></script>
+<script src="entidades/ciempies.js"></script>
+<script src="entidades/terror/cartooncat.js"></script>
+<script src="entidades/terror/herobrine.js"></script>
+<script src="entidades/gigantes/diablo.js"></script>
+<script src="entidades/desastres_naturales/meteorito.js"></script>
+<script src="entidades/desastres_naturales/tornado.js"></script>
+<script src="entidades/desastres_naturales/tsunami.js"></script>
+<script src="entidades/desastres_naturales/incendio.js"></script>
+<script src="entidades/gigantes/coloso_aliado.js"></script>
+<script src="entidades/gigantes/leviatan.js"></script>
+<script src="entidades/gigantes/golem.js"></script>
+<script src="entidades/gigantes/ciclope.js"></script>
+<script src="entidades/gigantes/tifon.js"></script>
+<script src="entidades/gigantes/seth.js"></script>
+<script src="entidades/gigantes/troll.js"></script>
+<script src="entidades/gigantes/boss.js"></script>
+<script src="entidades/terror/cloverfield.js"></script>
+<script src="entidades/terror/scp.js"></script>
+<script src="entidades/terror/slenderman.js"></script>
+<script src="entidades/terror/mist.js"></script>
+<script src="interacciones.js"></script>
+<script src="interprete.js"></script>
+<script src="coloso.js"></script>
+<script src="audio/audio.js"></script>
+<script src="menu.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
