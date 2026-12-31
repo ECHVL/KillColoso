@@ -319,3 +319,4 @@ addEventListener('resize', ajustarTamano);
 OPCIONES.forEach(aplicar);
 window.MENU_JUEGO = {abrir: () => abrir(true), cerrar: () => abrir(false)};
 })();
+// prueba
