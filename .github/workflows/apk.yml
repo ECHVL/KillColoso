@@ -2,6 +2,13 @@ name: Crear APK
 
 on:
   workflow_dispatch:   # boton "Run workflow"
+  push:                # cada git push publica una actualizacion
+    branches: [main]
+    paths-ignore: ['**.md']
+
+concurrency:
+  group: apk
+  cancel-in-progress: true
 
 permissions:
   contents: write      # para guardar la firma la primera vez
@@ -72,6 +79,12 @@ jobs:
             ICONO='android:icon="@drawable/icono"'
           fi
 
+          # numero de version y aviso de actualizaciones
+          echo "window.VERSION_APP = $GITHUB_RUN_NUMBER;" > $A/assets/version.js
+          if [ -f $A/assets/actualizaciones.js ]; then
+            sed -i 's#</body>#<script src="version.js"></script>\n<script src="actualizaciones.js"></script>\n</body>#' $A/assets/index.html
+          fi
+
           cat > android/settings.gradle <<'FIN'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -105,6 +118,7 @@ jobs:
           cat > $A/AndroidManifest.xml <<'FIN'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
             <application android:label="Kill Coloso" android:hardwareAccelerated="true"
                 android:theme="@android:style/Theme.Black.NoTitleBar">
               <activity android:name=".MainActivity" android:exported="true"
@@ -125,6 +139,8 @@ jobs:
           package com.killcoloso.juego;
 
           import android.app.Activity;
+          import android.content.Intent;
+          import android.webkit.WebViewClient;
           import android.os.Bundle;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
@@ -140,6 +156,14 @@ jobs:
               s.setDomStorageEnabled(true);
               s.setAllowFileAccess(true);
               s.setMediaPlaybackRequiresUserGesture(false);
+              // los enlaces de internet (la descarga) se abren en el navegador
+              web.setWebViewClient(new WebViewClient() {
+                @Override public boolean shouldOverrideUrlLoading(WebView v, String url) {
+                  if (!url.startsWith("http")) return false;
+                  startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+                  return true;
+                }
+              });
               setContentView(web);
               web.loadUrl("file:///android_asset/index.html");
             }
@@ -156,3 +180,11 @@ jobs:
         with:
           name: KillColoso-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publicar actualizacion
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk KillColoso.apk
+          gh release create "v$GITHUB_RUN_NUMBER" KillColoso.apk --target "$GITHUB_SHA" \
+            --title "Version $GITHUB_RUN_NUMBER" --notes "Actualizacion del juego" --latest
