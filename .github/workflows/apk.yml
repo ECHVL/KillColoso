@@ -3,11 +3,28 @@ name: Crear APK
 on:
   workflow_dispatch:   # boton "Run workflow"
 
+permissions:
+  contents: write      # para guardar la firma la primera vez
+
 jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Firma fija (se crea una sola vez)
+        run: |
+          if [ ! -f firma.jks ]; then
+            keytool -genkeypair -keystore firma.jks -storepass android -keypass android \
+              -alias juego -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=KillColoso"
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add -f firma.jks
+            git commit -m "Guardar firma del juego"
+            git push
+          fi
 
       - uses: actions/setup-java@v5
         with:
@@ -22,11 +39,20 @@ jobs:
       - name: Preparar proyecto Android
         run: |
           set -e
-          ZIP=$(ls -t *.zip | head -n 1)
-          echo "Usando: $ZIP"
-          unzip -q "$ZIP" -d juego
+          if [ -f index.html ]; then
+            # archivos sueltos en el repositorio (editados con Acode u otra app)
+            echo "Usando los archivos del repositorio"
+            mkdir juego
+            git ls-files -z | grep -zvE '^\.|\.zip$|^firma\.jks$|^README' | xargs -0 -I{} cp --parents "{}" juego/
+          else
+            # el ZIP subido mas recientemente
+            ZIP=$(git -c core.quotepath=false log --diff-filter=AMR --name-only --pretty=format: -- '*.zip' \
+              | while read -r f; do if [ -f "$f" ]; then echo "$f"; break; fi; done)
+            echo "Usando: $ZIP"
+            unzip -q "$ZIP" -d juego
+          fi
           INDEX=$(find juego -name index.html -not -path '*/__MACOSX/*' | head -n 1)
-          test -n "$INDEX" || { echo "No hay index.html en el ZIP"; exit 1; }
+          test -n "$INDEX" || { echo "No hay index.html"; exit 1; }
           RAIZ=$(dirname "$INDEX")
 
           A=android/app/src/main
@@ -54,8 +80,16 @@ jobs:
               applicationId 'com.killcoloso.juego'
               minSdk 24
               targetSdk 34
-              versionCode 1
-              versionName '1.0'
+              versionCode Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1') + 1
+              versionName "1.${System.getenv('GITHUB_RUN_NUMBER')}"
+            }
+            signingConfigs {
+              debug {
+                storeFile file('../../firma.jks')
+                storePassword 'android'
+                keyAlias 'juego'
+                keyPassword 'android'
+              }
             }
           }
           FIN
