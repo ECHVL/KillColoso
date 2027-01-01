@@ -119,6 +119,73 @@ const cone = (r, h, s = 6) => new THREE.ConeGeometry(r, h, s);
 let fx = [], ents = [], entidadCooldowns = {};
 window.ents = ents;
 const INVOCACION_COOLDOWN = 5;
+
+// #####################################################################
+// ##                                                                 ##
+// ##   CRIATURAS DE EVENTO  ←  EDITA AQUÍ LAS LISTAS Y LOS TIEMPOS   ##
+// ##                                                                 ##
+// #####################################################################
+// Usa la clave de cada criatura (la de ENTIDADES.clave), entre comillas.
+
+// --- 1) CRIATURAS DE EVENTO (las poderosas) --------------------------
+const CRIATURAS_EVENTO = [
+  'diablo',
+  'leviatan',
+  'seth',
+  'tifon',
+  'cloverfield',
+  'pennywise'
+];
+
+// --- 2) CRIATURAS ESPECIALES DE EVENTO (las MÁS poderosas) -----------
+const CRIATURAS_ESPECIALES = [
+  'boss'
+];
+
+// --- TIEMPOS DE ESPERA (segundos) Y FICHAS QUE GASTA CADA CATEGORÍA ---
+// Las criaturas que no están en ninguna lista gastan 1 ficha.
+// Empiezan a contar cuando el evento TERMINA (la criatura desaparece).
+// Solo cuenta el ÚLTIMO evento: cada evento nuevo reinicia el conteo.
+const ESPERA_EVENTO = {
+  // el último evento fue una criatura DE EVENTO:
+  evento:   { misma: 90,  evento: 60, especial: 120, fichas: 2 },
+  // el último evento fue una criatura ESPECIAL:
+  especial: { misma: 210, evento: 60, especial: 180, fichas: 4 }
+};
+
+// true = no se puede invocar otra criatura de evento mientras haya una viva
+const UN_EVENTO_A_LA_VEZ = true;
+// ################### FIN DE LA ZONA EDITABLE #########################
+
+let ultimoEvento = null;   // {key, categoria, fin} del último evento terminado
+
+function categoriaEvento(key){
+  if(CRIATURAS_ESPECIALES.includes(key)) return 'especial';
+  if(CRIATURAS_EVENTO.includes(key)) return 'evento';
+  return null;               // criatura normal: sin estas reglas
+}
+
+function formatoTiempo(seg){
+  const t = Math.ceil(seg);
+  return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
+}
+
+// Devuelve el motivo del bloqueo, o null si se puede invocar
+function bloqueoDeEvento(key){
+  const categoria = categoriaEvento(key);
+  if(!categoria) return null;
+  const nombre = k => ((window.ENTIDADES || {})[k] || {}).nombre || k;
+  if(UN_EVENTO_A_LA_VEZ){
+    const activa = ents.find(e => categoriaEvento(e.key));
+    if(activa) return '⛔ Espera a que termine el evento de ' + nombre(activa.key) + '.';
+  }
+  if(!ultimoEvento) return null;
+  const tiempos = ESPERA_EVENTO[ultimoEvento.categoria];
+  const espera = key === ultimoEvento.key ? tiempos.misma : tiempos[categoria];
+  const restante = ultimoEvento.fin + espera - T;
+  if(restante <= 0) return null;
+  return '⏳ Faltan ' + formatoTiempo(restante) + ' para invocar a ' + nombre(key) + '.';
+}
 function addFx(mesh, life, fn){ scene.add(mesh); fx.push({mesh, t: life, life, fn}); }
 function ring(x, z, r, color){
   const m = new THREE.Mesh(new THREE.RingGeometry(.8, 1, 32), new THREE.MeshBasicMaterial({color, transparent: true, side: THREE.DoubleSide}));
@@ -188,6 +255,9 @@ function dropEnt(e){
   window.ents = ents;
   if(!ents.some(x => x.key === e.key)){
     entidadCooldowns[e.key] = T + INVOCACION_COOLDOWN;
+    // el evento termina cuando ya no queda nada de esa criatura (ni sus crías)
+    const categoria = categoriaEvento(e.key);
+    if(categoria) ultimoEvento = {key: e.key, categoria, fin: T};
   }
   // v3.4: notificar al sistema de audio que esta entidad ha desaparecido.
   // audio.js decide internamente si debe salir del modo evento (solo cuando
@@ -243,13 +313,88 @@ const INV_TOKEN_REGEN = 10;
 let invTokens = INV_TOKEN_CAP;
 let invRegenAcc = 0;
 
-function tryConsumeInvocacion(){
-  if(invTokens <= 0){
-    const wait = Math.max(0.1, INV_TOKEN_REGEN - invRegenAcc);
-    return { ok: false, wait };
+function costoFichas(key){
+  const categoria = categoriaEvento(key);
+  return categoria ? ESPERA_EVENTO[categoria].fichas : 1;
+}
+
+function tryConsumeInvocacion(costo){
+  if(invTokens < costo){
+    sacudirBarraFichas();
+    return { ok: false };
   }
-  invTokens--;
+  invTokens -= costo;
   return { ok: true };
+}
+
+// ---------- BARRA DE FICHAS (encima de la caja de texto) ----------
+const fichasUI = (function crearBarraFichas(){
+  const estilo = document.createElement('style');
+  estilo.textContent = `
+    #fichas{position:relative;display:flex;gap:5px;padding:10px 10px 0;background:#12151d}
+    .ficha{flex:1;height:11px;border-radius:6px;background:#4a5068;box-shadow:inset 0 0 0 1px #2d3242;transition:box-shadow .3s}
+    .ficha i{display:block;height:100%;width:100%;border-radius:6px;background:linear-gradient(#ffe58a,#ffd54a 55%,#eab62c);transition:width .25s ease-out}
+    .ficha.llena{box-shadow:0 0 6px 1px rgba(255,213,74,.42);animation:fichaBrillo 2.4s ease-in-out infinite}
+    .ficha.nueva{animation:fichaLlena .45s ease-out}
+    #fichas.sacudir{animation:fichaSacudir .38s}
+    #fichas svg{position:absolute;left:10px;right:10px;top:4px;width:calc(100% - 20px);height:23px;pointer-events:none;overflow:visible;
+      filter:drop-shadow(0 0 3px #ffd54a)}
+    @keyframes fichaBrillo{50%{box-shadow:0 0 9px 2px rgba(255,213,74,.55)}}
+    @keyframes fichaLlena{40%{transform:scaleY(1.6);filter:brightness(1.5)}}
+    @keyframes fichaSacudir{20%,60%{transform:translateX(-6px)}40%,80%{transform:translateX(6px)}}`;
+  document.head.appendChild(estilo);
+
+  const caja = document.createElement('div');
+  caja.id = 'fichas';
+  const segmentos = [];
+  for(let i = 0; i < INV_TOKEN_CAP; i++){
+    const hueco = document.createElement('div'), relleno = document.createElement('i');
+    hueco.className = 'ficha llena';
+    hueco.appendChild(relleno); caja.appendChild(hueco);
+    segmentos.push({hueco, relleno});
+  }
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg'), rayo = document.createElementNS(NS, 'path');
+  svg.setAttribute('viewBox', '0 0 100 20');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  for(const [k, v] of [['fill', 'none'], ['stroke', '#fffbe0'], ['stroke-width', '1.8'], ['vector-effect', 'non-scaling-stroke']]) rayo.setAttribute(k, v);
+  svg.appendChild(rayo); caja.appendChild(svg);
+
+  const barra = document.getElementById('bar');
+  barra.parentNode.insertBefore(caja, barra);
+  setTimeout(() => dispatchEvent(new Event('resize')), 0);   // el escenario se hizo un poco más bajo
+  return {caja, segmentos, rayo, antes: INV_TOKEN_CAP, reloj: null};
+})();
+
+function reiniciarAnimacion(el, clase){
+  el.classList.remove(clase); void el.offsetWidth; el.classList.add(clase);
+}
+function sacudirBarraFichas(){ reiniciarAnimacion(fichasUI.caja, 'sacudir'); }
+
+// rayo pequeño que recorre solo la barra al completarse las 5
+function lanzarRayo(){
+  let cuadro = 0;
+  clearInterval(fichasUI.reloj);
+  fichasUI.reloj = setInterval(() => {
+    const hasta = Math.min(100, (++cuadro) * 25);
+    let d = 'M0 10';
+    for(let x = 4; x <= hasta; x += 4) d += ' L' + x + ' ' + rnd(2, 18).toFixed(1);
+    fichasUI.rayo.setAttribute('d', cuadro > 9 ? '' : d);
+    if(cuadro > 9) clearInterval(fichasUI.reloj);
+  }, 50);
+}
+
+function pintarFichas(){
+  fichasUI.segmentos.forEach((s, i) => {
+    const llena = i < invTokens;
+    const nivel = llena ? 1 : (i === invTokens ? invRegenAcc / INV_TOKEN_REGEN : 0);
+    s.relleno.style.width = (clamp(nivel, 0, 1) * 100).toFixed(1) + '%';
+    s.hueco.classList.toggle('llena', llena);
+    if(!llena) s.hueco.classList.remove('nueva');
+    else if(i >= fichasUI.antes) reiniciarAnimacion(s.hueco, 'nueva');
+  });
+  if(invTokens === INV_TOKEN_CAP && fichasUI.antes < INV_TOKEN_CAP) lanzarRayo();
+  fichasUI.antes = invTokens;
 }
 
 function updateInvTokens(dt){
@@ -275,6 +420,12 @@ function spawnEntidad(key, opts){
   const yaActiva = ents.some(x => x.key === key);
   if(yaActiva){
     log('⛔ ' + def.nombre + ' ya está en el campo de batalla.');
+    return false;
+  }
+
+  const bloqueo = bloqueoDeEvento(key);
+  if(bloqueo){
+    log(bloqueo);
     return false;
   }
 
@@ -466,6 +617,7 @@ function reiniciarArena(){
   ents = [];
   window.ents = ents;
   entidadCooldowns = {};
+  ultimoEvento = null;      // al reiniciar se borran las esperas de evento
   npc.x = COLOSO_CFG.startX;
   npc.z = COLOSO_CFG.startZ;
   npc.face = Math.PI;
@@ -491,7 +643,8 @@ function reiniciarArena(){
   }
   invTokens = INV_TOKEN_CAP;
   invRegenAcc = 0;
-  log('🔄 Arena reiniciada. Fichas de invocación: ' + invTokens + '/' + INV_TOKEN_CAP);
+  fichasUI.antes = INV_TOKEN_CAP;
+  log('🔄 Arena reiniciada.');
 }
 
 const logLines = [];
@@ -531,10 +684,10 @@ async function enviar(){
       );
 
       if(!bloqueadoPorInteraccion){
-        const consume = tryConsumeInvocacion();
+        const costo = costoFichas(key);
+        const consume = tryConsumeInvocacion(costo);
         if(!consume.ok){
           inp.value = text;
-          log('⏳ Sin fichas. Próxima en ' + consume.wait.toFixed(1) + 's. Fichas: ' + invTokens + '/' + INV_TOKEN_CAP);
           const spec = await interpretarTexto(text);
           const d = await decidirColoso({
             jugador_escribio: text, interpretacion: spec,
@@ -555,9 +708,7 @@ async function enviar(){
         const spawned = spawnEntidad(key, subtipo ? {subtipo} : null);
 
         if(!spawned){
-          invTokens = Math.min(INV_TOKEN_CAP, invTokens + 1);
-        } else {
-          log('🪙 Fichas restantes: ' + invTokens + '/' + INV_TOKEN_CAP);
+          invTokens = Math.min(INV_TOKEN_CAP, invTokens + costo);   // no se invocó: se devuelven
         }
       }
     }
@@ -587,6 +738,7 @@ function loop(now){
   const dt = Math.min(.05, (now - last) / 1000);
   last = now; T += dt;
   updateInvTokens(dt);
+  pintarFichas();
   updateNpc(dt);
   updateEnts(dt);
   syncNpc(dt);
@@ -636,7 +788,6 @@ if(window.AUDIO_BGM){
   });
 }
 badge.textContent = 'LOCAL';
-log('Fichas de invocación: 5/5 (se regenera 1 cada 10s).');
 resize();
 requestAnimationFrame(loop);
 
