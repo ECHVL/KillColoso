@@ -29,7 +29,15 @@ const REGLAS_BLOQUEO = [
   ['cloverfield', 'seth'],
   ['cloverfield', 'tifon'],
   ['cloverfield', 'boss'],
-  ['cloverfield', 'pennywise']
+  ['cloverfield', 'pennywise'],
+  ['vampiro', 'pennywise'],
+  ['vampiro', 'seth'],
+  ['vampiro', 'tifon'],
+  ['vampiro', 'boss'],
+  ['hombrelobo', 'pennywise'],
+  ['hombrelobo', 'seth'],
+  ['hombrelobo', 'tifon'],
+  ['hombrelobo', 'boss'],
 ];
 
 function obtenerNombreEntidad(key) {
