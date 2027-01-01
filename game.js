@@ -56,7 +56,7 @@ function turn(a, b, k){
 }
 
 const renderer = new THREE.WebGLRenderer({canvas: cv, antialias: true});
-renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.25));
 renderer.shadowMap.enabled = true;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x9ad0f0);

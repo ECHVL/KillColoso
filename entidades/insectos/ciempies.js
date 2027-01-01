@@ -47,6 +47,8 @@ window.ENTIDADES.ciempies = {
   build: buildCiempies,
 
   init(e){
+    cpFiltrarLog();
+    e.fx = cpParticulas(); e.prevAtk = 0; e.emergidos = 0; e.polvo = 0;
     const n = this.SEG_COUNT, sp = this.SEG_SPACING;
     e.mats = cpMateriales();
     e.hx = e.x; e.hz = e.z;                                   // posición real de la cabeza
@@ -106,15 +108,14 @@ window.ENTIDADES.ciempies = {
     cpColocar(e, dt, this, false);
     cpPatas(e, dt, this);
     cpCabeza(e, dt);
+    cpEfectos(e, dt, this);
     cpDestello(e, dt);
   },
 
   onDestroy(e){
     if(!e.segs) return;
-    e.segs.forEach((s, i) => {
-      if(e.hp <= 0 && i % 3 === 0) boom(s.x, 9, s.z, 16, 0xff8a65, .35);
-      scene.remove(s.group);
-    });
+    if(e.hp <= 0 && e.segs.length) cpDerrota(e);
+    else { e.segs.forEach(q => scene.remove(q.group)); e.fx.fin = true; }   // reinicio de partida
     e.segs = [];
   },
 
@@ -131,10 +132,11 @@ const cpSuave = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 function cpAngulo(a, b){ return Math.atan2(Math.sin(b - a), Math.cos(b - a)); }   // diferencia a→b entre -PI y PI
 
 function cpMateriales(){
-  const m = c => new THREE.MeshStandardMaterial({color: c, flatShading: true, roughness: .9, metalness: 0});
+  const m = c => new THREE.MeshStandardMaterial({color: c, flatShading: true, roughness: .65, metalness: .08});
   return {
-    shell: m(0x5d241d), plate: m(0x7c3326), belly: m(0x3b1814), head: m(0x6b2a20),
-    leg: m(0xa85332), leg2: m(0xc46b45), pinza: m(0xe6cbb8)
+    shell: m(0x6a241a), plate: m(0x8e3522), belly: m(0xb98a55), head: m(0x7a2c1e),
+    leg: m(0xd07a2e), leg2: m(0xe8a23c), pinza: m(0x8a2a16), punta: m(0x1d0d0a),
+    ojo: new THREE.MeshBasicMaterial({color: 0xffd23a})
   };
 }
 function cpMesh(geo, material, x = 0, y = 0, z = 0){
@@ -143,15 +145,144 @@ function cpMesh(geo, material, x = 0, y = 0, z = 0){
   mm.castShadow = true;
   return mm;
 }
+function cpOval(mat, x, y, z, sx, sy, sz){
+  const m = cpMesh(cpGeo.bola, mat, x, y, z); m.scale.set(sx, sy, sz); return m;
+}
 let cpGeo = null;
 function cpGeometrias(def){
   if(!cpGeo){
+    const eje = (rt, rb, L) => {                 // cono truncado que apunta hacia +z
+      const g = new THREE.CylinderGeometry(rt, rb, L, 7); g.rotateX(Math.PI / 2); g.translate(0, 0, L / 2); return g;
+    };
     cpGeo = {
-      fem: box(2.6, 2.6, def.PIERNA_1), tib: box(2, 2, def.PIERNA_2),
-      rodilla: sph(2, 5), punta: sph(1.5, 5)
+      fem: eje(1.05, 1.6, def.PIERNA_1), tib: eje(0.55, 1.15, def.PIERNA_2 - 3), garra: eje(0.05, 0.55, 3),
+      bola: new THREE.IcosahedronGeometry(1, 1),
+      domo: new THREE.SphereGeometry(1, 12, 5, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      borde: new THREE.TorusGeometry(1, 0.085, 4, 14, Math.PI),
+      colmillo1: eje(1.5, 2.3, 8), colmillo2: eje(0.08, 1.5, 7),
+      antena: eje(0.45, 0.65, 8), antena2: eje(0.12, 0.45, 8), cerco: eje(0.15, 1.2, 14)
     };
   }
   return cpGeo;
+}
+
+// ---------- registro: solo 2 mensajes ----------
+function cpFiltrarLog(){
+  if(window.cpLogListo) return;
+  window.cpLogListo = true;
+  const original = window.log;
+  window.log = t => {
+    if(/Apareció.*Ciempiés/.test(t)) return original('🐛 ¡Ciempiés gigante aparece en la arena!');
+    if(/derrotó a Ciempiés!/.test(t)) return original('🐛 Ciempiés ha sido aplastado...');
+    original(t);
+  };
+}
+
+// ---------- partículas (un solo dibujo, coordenadas del mundo) ----------
+function cpParticulas(){
+  const N = 260, pos = new Float32Array(N * 3).fill(-999), col = new Float32Array(N * 3), c = new THREE.Color();
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const mat = new THREE.PointsMaterial({size: 3, vertexColors: true, transparent: true, depthWrite: false});
+  const obj = new THREE.Points(geo, mat), L = [];
+  obj.frustumCulled = false;
+  for(let i = 0; i < N; i++) L.push({vida: 0});
+  let sig = 0, antes = 0;
+  const S = {fin: false, emitir(n, x, y, z, color, disp, vy, grav, vida){
+    c.set(color);
+    for(let k = 0; k < n; k++){
+      const i = sig++ % N;
+      L[i] = {x, y, z, vx: rnd(-disp, disp), vy: vy * rnd(0.4, 1.3), vz: rnd(-disp, disp), grav, vida: vida * rnd(0.6, 1.2)};
+      col.set([c.r, c.g, c.b], i * 3);
+    }
+    geo.attributes.color.needsUpdate = true;
+  }};
+  addFx(obj, 1e6, (o, p) => {
+    const t = p * 1e6, dt = Math.min(0.05, t - antes); antes = t;
+    let vivas = 0;
+    L.forEach((q, i) => {
+      if(q.vida <= 0){ pos[i * 3 + 1] = -999; return; }
+      vivas++; q.vida -= dt; q.vy -= q.grav * dt;
+      q.x = clamp(q.x + q.vx * dt, -A + 2, A - 2); q.z = clamp(q.z + q.vz * dt, -A + 2, A - 2);
+      q.y = Math.max(0.6, q.y + q.vy * dt);
+      pos.set([q.x, q.y, q.z], i * 3);
+    });
+    geo.attributes.position.needsUpdate = true;
+    if(S.fin && !vivas){ const f = fx.find(w => w.mesh === o); if(f){ f.t = 0; o.visible = false; geo.dispose(); mat.dispose(); } }
+  });
+  return S;
+}
+
+function cpEfectos(e, dt, def){
+  const P = e.fx, segs = e.segs, h = segs[0];
+  // invocación: tierra que salta segmento por segmento
+  while(e.emergidos < segs.length && e.t >= e.emergidos * 0.03){
+    const q = segs[e.emergidos++];
+    P.emitir(9, q.x, 1, q.z, 0x7a5233, 22, 38, 90, 1);
+    P.emitir(3, q.x, 2, q.z, 0xb99a70, 10, 10, -3, 1.1);
+  }
+  // polvo de las patas al correr
+  e.polvo -= dt;
+  if(e.moving && e.polvo <= 0){
+    e.polvo = 0.05;
+    const q = segs[Math.floor(rnd(1, segs.length - 0.01))];
+    P.emitir(2, q.x + rnd(-12, 12), 1, q.z + rnd(-12, 12), 0xc2ad86, 7, 8, 6, 0.7);
+  }
+  // mordida: veneno desde las pinzas y salpicadura en el Coloso
+  const bx = clamp(h.x + Math.sin(e.heading) * 20, -A + 3, A - 3), bz = clamp(h.z + Math.cos(e.heading) * 20, -A + 3, A - 3);
+  if(e.atk > e.prevAtk + 0.02){
+    P.emitir(26, bx, 9, bz, 0x9dff3a, 26, 22, 60, 0.6);
+    P.emitir(24, npc.x, 30, npc.z, 0x9dff3a, 24, 26, 70, 0.7);
+    P.emitir(10, npc.x, 30, npc.z, 0xfff1a0, 30, 20, 30, 0.35);
+  }
+  e.prevAtk = e.atk;
+  if(Math.random() < dt * 8) P.emitir(1, bx, 8, bz, 0x9dff3a, 2, 0, 40, 0.5);            // goteo
+  if(e.hp < e.prevHp - 0.01){                                                           // al recibir daño
+    const q = segs[Math.floor(rnd(0, segs.length - 0.01))];
+    P.emitir(22, q.x, 10, q.z, 0xb6e04a, 30, 30, 90, 0.8);
+  }
+}
+
+// ---------- derrota: se retuerce, cae, queda tirado 2 s y se desvanece ----------
+function cpDerrota(e){
+  const segs = e.segs.slice(), mats = e.mats, P = e.fx, CAIDA = 1.2, TIRADO = 2, FADE = 1.2, VIDA = CAIDA + TIRADO + FADE;
+  const lado = Math.random() < 0.5 ? -1 : 1, cero = new THREE.Group(), golpeados = [];
+  const base = segs.map(q => ({y: q.y, roll: q.roll, rot: q.rot,
+    patas: q.legs.map(l => ({l, f: l.femur.rotation.x, t: l.tibia.rotation.x}))}));
+  for(const k in mats){ mats[k].transparent = true; if(mats[k].emissive) mats[k].emissive.setHex(0); }
+  mats.ojo.color.set(0x3a2a14);                              // se le apagan los ojos
+  segs.forEach(q => P.emitir(7, q.x, 10, q.z, 0xb6e04a, 30, 35, 90, 1.1));
+  let fin = false;
+  addFx(cero, VIDA, (o, p) => {
+    const t = p * VIDA;
+    segs.forEach((q, i) => {
+      const b = base[i], k = cpSuave((t - i * 0.025) / (CAIDA - 0.45));
+      const espasmo = t < CAIDA + 0.7 ? Math.sin(t * 28 + i * 1.3) * Math.max(0, 1 - t / (CAIDA + 0.7)) : 0;
+      const salto = t < 0.4 ? Math.sin(t / 0.4 * Math.PI) * (i < 5 ? 9 - i * 1.6 : 0) : 0;   // la cabeza se alza antes de caer
+      q.group.position.y = b.y - 4.8 * k + salto;
+      q.group.rotation.set(i === 0 ? -0.4 * Math.sin(Math.min(1, t / 0.5) * Math.PI) + 0.12 * k : 0,
+        b.rot + espasmo * 0.16, b.roll + lado * (0.55 + Math.sin(i * 1.7) * 0.15) * k + espasmo * 0.15);
+      for(const pa of b.patas){
+        pa.l.femur.rotation.x = pa.f + (-0.35 - pa.f) * k + espasmo * 0.5;
+        pa.l.tibia.rotation.x = pa.t + (1.5 - pa.t) * k + espasmo * 0.4;
+      }
+      if(k >= 1 && !golpeados[i]){ golpeados[i] = true; P.emitir(6, q.x, 1, q.z, 0xc2ad86, 24, 14, 20, 0.9); }
+    });
+    const h = segs[0].head;
+    for(const a of h.antenas){ a.a1.rotation.x = -0.35 + 0.75 * cpSuave(t / CAIDA); a.a2.rotation.x = 0.4 * cpSuave(t / CAIDA); }
+    const f = cpSuave((t - CAIDA - TIRADO) / FADE);
+    for(const m in mats) mats[m].opacity = 1 - f;
+    if(f > 0 && f < 0.9 && Math.random() < 0.7){
+      const q = segs[Math.floor(rnd(0, segs.length - 0.01))];
+      P.emitir(4, q.x + rnd(-8, 8), 4, q.z + rnd(-8, 8), Math.random() < 0.5 ? 0x9dff3a : 0x8e3522, 5, 16, -8, 1);
+    }
+    if(p >= 1 && !fin){
+      fin = true; P.fin = true;
+      segs.forEach(q => scene.remove(q.group));
+      for(const m in mats) mats[m].dispose();
+    }
+  });
 }
 
 // ---------- rastro inicial: un arco que cabe en la arena ----------
@@ -423,7 +554,7 @@ function cpDestello(e, dt){
   if(on) e.flash -= dt;
   if(on !== e.flashOn){
     e.flashOn = on;
-    for(const k in e.mats) e.mats[k].emissive.setHex(on ? 0x993311 : 0x000000);
+    for(const k in e.mats) if(e.mats[k].emissive) e.mats[k].emissive.setHex(on ? 0x993311 : 0x000000);
   }
 }
 
@@ -441,10 +572,20 @@ function cpCrearSegmento(index, total, mats, def){
   const len = esCabeza ? 17 : 15.2;
   const hb = h * 0.65, y0 = 5 + hb / 2;                       // el vientre deja espacio para las patas
 
-  group.add(cpMesh(box(w, hb, len), mats.belly, 0, y0, 0));
-  group.add(cpMesh(box(w * (par ? 1.1 : 1.04), h * 0.42 + par * 0.7, len * 0.94),
-    esCabeza ? mats.head : (par ? mats.plate : mats.shell), 0, y0 + h * 0.34, 0));
-
+  const mitad = w / 2, cy = y0 + h * 0.08;
+  group.add(cpOval(mats.belly, 0, y0 - hb * 0.12, 0, mitad * 0.86, hb * 0.48, len * 0.5));
+  if(!esCabeza){
+    // caparazón abombado, borde solapado, cresta y placas laterales
+    const domo = cpMesh(g.domo, par ? mats.plate : mats.shell, 0, cy, -0.4);
+    domo.scale.set(mitad * 1.08, h * 0.6, len * 0.56); group.add(domo);
+    const borde = cpMesh(g.borde, mats.belly, 0, cy + 0.2, -len * 0.4);
+    borde.scale.set(mitad * 0.9, h * 0.47, 5); group.add(borde);
+    for(let j = -1; j <= 1; j++) group.add(cpOval(mats.punta, 0, cy + h * 0.57 - Math.abs(j) * h * 0.07, j * len * 0.22 - 0.4, 0.8, 0.9, 2.1));
+    for(const side of [-1, 1]){
+      group.add(cpOval(mats.head, side * mitad * 0.88, y0 + h * 0.05, 0, mitad * 0.22, h * 0.2, len * 0.32));
+      group.add(cpOval(mats.leg, side * mitad * 0.55, cy + h * 0.46, -len * 0.08, 1, 0.55, 2.4));
+    }
+  }
   const nodo = {
     group, x: 0, z: 0, px: 0, pz: 0, tx: 0, tz: 0, y: 0, rot: 0, roll: 0, legs: [], cercos: [],
     hipX: w * 0.48, hipY: y0 - hb * 0.15
@@ -452,26 +593,33 @@ function cpCrearSegmento(index, total, mats, def){
   nodo.homeLat = nodo.hipX + def.PATA_ALCANCE;
 
   if(esCabeza){
-    group.add(glow(box(3, 2.4, 2), 0xff5252, -5.5, y0 + h * 0.3, len / 2 - 0.2));
-    group.add(glow(box(3, 2.4, 2), 0xff5252, 5.5, y0 + h * 0.3, len / 2 - 0.2));
+    const domo = cpMesh(g.domo, mats.head, 0, cy, 0); domo.scale.set(mitad * 1.08, h * 0.68, len * 0.6); group.add(domo);
+    group.add(cpOval(mats.plate, 0, cy + h * 0.5, -3, mitad * 0.55, h * 0.18, len * 0.28));
+    group.add(cpOval(mats.shell, 0, y0 - hb * 0.15, len * 0.44, mitad * 0.55, hb * 0.3, 3));
+    for(const side of [-1, 1]){                        // racimo de ojos
+      for(const [dx, dy, dz, r] of [[5.4, 0.3, 6.9, 1.35], [6.9, 0.22, 4.9, 0.95], [4.2, 0.46, 6.2, 0.8]])
+        group.add(cpOval(mats.ojo, side * dx, cy + h * dy, dz, r, r, r));
+    }
     const pinzas = [], antenas = [];
-    for(const side of [-1, 1]){
+    for(const side of [-1, 1]){                        // forcípulas curvas
       const piv = new THREE.Group();
-      piv.position.set(side * 4.2, y0 - hb * 0.1, len / 2);
-      piv.add(cpMesh(box(2.6, 2.6, 8), mats.pinza, 0, 0, 4));
+      piv.position.set(side * 5, y0 - hb * 0.1, len * 0.33);
+      piv.add(cpOval(mats.pinza, side * 0.6, 0, 1, 2.7, 2.3, 3.2), cpMesh(g.colmillo1, mats.pinza, 0, 0, 0));
       const punta = new THREE.Group();
       punta.position.set(0, 0, 8);
-      punta.add(cpMesh(box(2.2, 2.2, 6), mats.pinza, 0, 0, 3));
+      punta.add(cpOval(mats.pinza, 0, 0, 0, 1.6, 1.6, 1.6), cpMesh(g.colmillo2, mats.punta, 0, 0, 0));
       piv.add(punta);
       group.add(piv);
       pinzas.push({piv, punta, side});
 
       const a1 = new THREE.Group();
-      a1.position.set(side * 3.2, y0 + h * 0.35, len / 2 - 1);
-      a1.add(cpMesh(box(0.9, 0.9, 8), mats.leg, 0, 0, 4));
+      a1.position.set(side * 3.2, y0 + h * 0.4, len / 2 - 1);
+      a1.add(cpMesh(g.antena, mats.leg, 0, 0, 0));
+      for(let j = 1; j < 4; j++) a1.add(cpOval(mats.leg2, 0, 0, j * 2.3, 0.85, 0.85, 0.65));
       const a2 = new THREE.Group();
       a2.position.set(0, 0, 8);
-      a2.add(cpMesh(box(0.8, 0.8, 7), mats.leg2, 0, 0, 3.5));
+      a2.add(cpMesh(g.antena2, mats.leg2, 0, 0, 0));
+      for(let j = 1; j < 4; j++) a2.add(cpOval(mats.leg, 0, 0, j * 2, 0.6, 0.6, 0.5));
       a1.add(a2);
       group.add(a1);
       antenas.push({a1, a2, side});
@@ -482,10 +630,10 @@ function cpCrearSegmento(index, total, mats, def){
       const hip = new THREE.Group();
       hip.position.set(side * nodo.hipX, nodo.hipY, 0);
       const femur = new THREE.Group();
-      femur.add(cpMesh(g.fem, mats.leg, 0, 0, def.PIERNA_1 / 2));
+      femur.add(cpMesh(g.fem, mats.leg, 0, 0, 0), cpOval(mats.shell, 0, 0, 0.5, 1.9, 1.9, 2));
       const tibia = new THREE.Group();
       tibia.position.set(0, 0, def.PIERNA_1);
-      tibia.add(cpMesh(g.rodilla, mats.leg, 0, 0, 0), cpMesh(g.tib, mats.leg2, 0, 0, def.PIERNA_2 / 2), cpMesh(g.punta, mats.leg2, 0, 0, def.PIERNA_2));
+      tibia.add(cpOval(mats.shell, 0, 0, 0, 1.55, 1.55, 1.55), cpMesh(g.tib, mats.leg2, 0, 0, 0), cpMesh(g.garra, mats.punta, 0, 0, def.PIERNA_2 - 3));
       femur.add(tibia);
       hip.add(femur);
       group.add(hip);
@@ -498,7 +646,7 @@ function cpCrearSegmento(index, total, mats, def){
       const gc = new THREE.Group();
       gc.position.set(side * 3, y0, -len / 2);
       gc.rotation.y = Math.PI - side * 0.35;
-      gc.add(cpMesh(box(1.6, 1.6, 12), mats.leg, 0, 0, 6));
+      gc.add(cpMesh(g.cerco, mats.leg, 0, 0, 0), cpOval(mats.shell, 0, 0, 4, 1.4, 1.4, 1.2));
       group.add(gc);
       nodo.cercos.push({g: gc, side});
     }

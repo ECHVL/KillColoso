@@ -454,6 +454,7 @@ function syncHpBar(){
 function esEntidadIgnoradaPorColoso(e){
   if(!e) return true;
   if(e.invulnerable || e.ignoradoPorColoso) return true;
+  if(typeof esEstadoOculto === 'function' && esEstadoOculto(e)) return true;   // no dispara a quien está apareciendo o muriendo
   if(e.estado === 'tv' || e.estado === 'esperando' || e.estado === 'asomando') return true;
   return false;
 }
@@ -553,7 +554,7 @@ function doAction(a){
     npc.poseT = 2.4;
   } else if(a === 'escudo' && npc.cd.escudo <= 0){
     npc.shield = COLOSO_CFG.duracionEscudo;
-    npc.cd.escudo = COLOSO_CFG.cdEscudo * cdScale;
+    npc.cd.escudo = COLOSO_CFG.cdEscudo;
     ring(npc.x, npc.z, 80, 0x66f0ff);
     log('🛡️ Escudo activado (reduce daño un 80% por ' + COLOSO_CFG.duracionEscudo + ' s).');
   } else if(a === 'descansar'){
