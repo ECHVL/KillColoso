@@ -4,7 +4,7 @@
 //  • 3000 HP, ataques originales (pisotón + láser), láser en 200 DMG.
 //  • Sin Fase 2: al bajar del 30% HP activa escudo permanente.
 //  • Solo ataca y daña a El Coloso (npc).
-//  • Sistema de animación 1:1 con syncNpc() del Coloso original.
+//  • Misma animación procedural que el Coloso (animarColoso, en coloso.js).
 // =====================================================================
 window.ENTIDADES = window.ENTIDADES || {};
 const CA_CFG = {
@@ -179,31 +179,17 @@ g.userData = {rig, legL, legR, armL, armR, torso, shield, h: 100};
 return g;
 }
 // =====================================================================
-//  ANIMACIÓN — réplica exacta de syncNpc() del Coloso original
-//  (mismas curvas, mismos valores, mismo suavizado k = dt * 14)
+//  ANIMACIÓN — la misma del Coloso: animarColoso() está en coloso.js
 // =====================================================================
 function caAnim(e, dt){
 const ud = e.mesh && e.mesh.userData;
 if(!ud || !ud.rig) return;
-const k = Math.min(1, dt * 14);
-const sw = Math.sin(T * 6); // fase1 del original (el aliado no tiene fase2)
-// Giro suave del cuerpo hacia la dirección objetivo (igual que npc.rot/npc.face)
-e.rot = turn(e.rot, e.face, Math.min(1, dt * 8));
+ud.rig.position.y = 0;
+e.rot = animarColoso(ud.rig, ud, {
+x: e.x, z: e.z, rot: e.rot, face: e.face, pose: e.pose, poseT: e.poseT,
+tempo: 1, muerto: false, escala: ud.rig.scale.x * e.mesh.scale.x
+}, dt);
 e.mesh.rotation.y = e.rot;
-const walking = e.pose === 'walk';
-// Bote vertical del cuerpo al caminar (idéntico al original)
-ud.rig.position.y = walking ? Math.abs(sw) * 2 : 0;
-// Brazos: mapa de poses idéntico al del Coloso original
-const armX = {stomp: -2.6, laser: -1.5, sky: -3.0, wave: 0};
-const aL = e.pose in armX ? armX[e.pose] : walking ? sw * .5 : .08;
-const aR = e.pose in armX ? armX[e.pose] : walking ? -sw * .5 : .08;
-ud.armL.rotation.x += (aL - ud.armL.rotation.x) * k;
-ud.armR.rotation.x += (aR - ud.armR.rotation.x) * k;
-const rz = e.pose === 'wave' ? 2.4 + Math.sin(T * 10) * .35 : 0;
-ud.armR.rotation.z += (rz - ud.armR.rotation.z) * k;
-// Piernas: balanceo opuesto (igual que el original)
-ud.legL.rotation.x += ((walking ? -sw * .6 : 0) - ud.legL.rotation.x) * k;
-ud.legR.rotation.x += ((walking ? sw * .6 : 0) - ud.legR.rotation.x) * k;
 }
 function caEjecutarAtaque(e, tipo){
 if(typeof npc === 'undefined' || !npc || npc.dead) return;

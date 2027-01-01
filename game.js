@@ -114,11 +114,6 @@ const cone = (r, h, s = 6) => new THREE.ConeGeometry(r, h, s);
   for(const [x, z, w, d] of [[0, -A - 4, A * 2 + 16, 8], [0, A + 4, A * 2 + 16, 8], [-A - 4, 0, 8, A * 2], [A + 4, 0, 8, A * 2]]){
     const wall = part(box(w, 14, d), 0x8a8f9c, x, 7, z); wall.receiveShadow = true; scene.add(wall);
   }
-  for(let i = 0; i < 10; i++){
-    const a = rnd(0, 6.28), r = rnd(215, 300);
-    const rock = part(sph(rnd(10, 22), 5), 0x8d8f99, Math.cos(a) * r, 6, Math.sin(a) * r);
-    rock.scale.y = .6; scene.add(rock);
-  }
 })();
 
 let fx = [], ents = [], entidadCooldowns = {};

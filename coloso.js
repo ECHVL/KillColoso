@@ -5,13 +5,12 @@ const COLOSO_CFG = {
   hpBase: 40000,
   regenPctPorCiclo: 0.01,
   regenDelay: 5,
-  regenInterval: 2,
+  regenInterval: 2,        // cura 400 cada 2 s (200 por segundo) en ambas fases
   umbralFase2: 0.20,
   hpFase2: 400000,
   velBase: 30,
-  velFase2: 60,
-  cdMultFase2: 0.5,
-  dmgMultFase2: 1.5,
+  velocidadFase2: 1.5,     // movimiento y ataques x1.5
+  dmgMultFase2: 1,         // mismo daño que en fase 1
   cdPisoton: 20,
   cdLaser: 2,
   cdEscudo: 8,
@@ -281,6 +280,165 @@ function initColoso(){
 }
 
 // =====================================================================
+//  ANIMACIÓN PROCEDURAL (la usan el Coloso y el Coloso Aliado)
+//  Rodillas, tobillos y codos con cinemática inversa: los pies se quedan
+//  plantados y solo se mueven dando pasos. El diseño no cambia.
+// =====================================================================
+const ANIM = {
+  cadera: 47.5,      // altura de la cadera (la suela queda en y = 0)
+  paso: 0.38,        // segundos que dura un paso
+  altura: 9,         // cuánto levanta el pie
+  giro: 2.6,         // velocidad máxima de giro del cuerpo (rad/s)
+  umbral: 3,         // desviación del pie que obliga a dar un paso
+  respira: 0.8,      // respiración mecánica
+  pisotonAlto: 20    // altura del pie en el pisotón
+};
+const suave = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+const difAng = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+
+// Reagrupa las piezas ya construidas en articulaciones (una sola vez)
+function prepararRig(root, ud){
+  const nodo = (padre, x, y, z) => { const n = new THREE.Group(); n.position.set(x, y, z); padre.add(n); return n; };
+  const mover = (o, destino, dy) => { destino.add(o); o.position.y -= dy; };
+  const legs = [ud.legL, ud.legR];
+  const piernas = legs.map((leg, i) => {
+    const piezas = leg.children.slice();
+    const rodilla = nodo(leg, 0, -16, 0), pie = nodo(rodilla, 0, -22, 0);
+    piezas.forEach(o => {
+      if(o.position.y < -40) mover(o, pie, -38);
+      else if(o.position.y < -17) mover(o, rodilla, -16);
+    });
+    leg.rotation.order = 'ZXY'; pie.rotation.order = 'XZY';
+    return {cadera: leg, rodilla, pie, lado: i ? 1 : -1};
+  });
+  const resto = root.children.filter(o => !legs.includes(o) && o !== ud.shield);
+  const torso = nodo(root, 0, 30, 0), cabeza = nodo(torso, 0, 46, 0);
+  resto.forEach(o => {
+    if(o.position.y >= 75.9) mover(o, cabeza, 76);
+    else mover(o, torso, 30);
+  });
+  const brazos = [ud.armL, ud.armR].map(arm => {
+    const piezas = arm.children.slice(), codo = nodo(arm, 0, -26, 0);
+    piezas.forEach(o => { if(o.position.y < -26.5) mover(o, codo, -26); });
+    return {hombro: arm, codo};
+  });
+  return {piernas, torso, cabeza, brazos, pies: null, vuelo: null, turno: 0, t: 0, pose: '', poseT: 0, dur: 1, golpe: false};
+}
+
+// d = {x, z, rot, face, pose, poseT, tempo, muerto, escala}
+function animarColoso(root, ud, d, dt){
+  const r = ud.anim || (ud.anim = prepararRig(root, ud));
+  const S = d.escala || 1;
+  r.t += dt * d.tempo;
+  const giroMax = ANIM.giro * d.tempo * dt;
+  const rot = d.muerto ? d.rot : d.rot + clamp(difAng(d.rot, d.face) * Math.min(1, dt * 6), -giroMax, giroMax);
+  const cos = Math.cos(rot), sin = Math.sin(rot);
+  const casa = i => { const l = (i ? 12 : -12) * S; return {x: d.x + l * cos, z: d.z - l * sin, yaw: rot}; };
+
+  // velocidad real del cuerpo (para adelantar los pasos)
+  if(!r.pies || Math.hypot(d.x - r.px, d.z - r.pz) > 25){
+    r.pies = [casa(0), casa(1)]; r.vuelo = null; r.vx = r.vz = 0; r.px = d.x; r.pz = d.z;
+  }
+  const kv = Math.min(1, dt * 10);
+  r.vx += ((d.x - r.px) / (dt || 1) - r.vx) * kv; r.vz += ((d.z - r.pz) / (dt || 1) - r.vz) * kv;
+  r.px = d.x; r.pz = d.z;
+  const andando = Math.hypot(r.vx, r.vz) > 6;
+  const T_PASO = ANIM.paso / d.tempo;
+
+  if(d.pose !== r.pose || d.poseT > r.poseT + 0.05){ r.dur = Math.max(0.1, d.poseT); r.golpe = false; r.pieGolpe = r.vuelo ? r.vuelo.i : 1; }
+  r.pose = d.pose; r.poseT = d.poseT;
+  const u = clamp(1 - d.poseT / r.dur, 0, 1);
+
+  // ---- pasos: un pie a la vez ----
+  if(!r.vuelo && !d.muerto && d.pose !== 'stomp'){
+    const error = [0, 1].map(i => {
+      const h = casa(i);
+      return Math.hypot(h.x - r.pies[i].x, h.z - r.pies[i].z) / S + Math.abs(difAng(r.pies[i].yaw, rot)) * 10;
+    });
+    let i = andando ? 1 - r.turno : (error[0] > error[1] ? 0 : 1);
+    if(error[i] > (andando ? 1 : ANIM.umbral)){ r.vuelo = {i, p: 0, de: {...r.pies[i]}}; r.turno = i; }
+  }
+  let alzado = [0, 0];
+  if(r.vuelo){
+    const v = r.vuelo, h = casa(v.i), resta = (1 - v.p) * T_PASO + T_PASO * 0.5;
+    v.p = Math.min(1, v.p + dt / T_PASO);
+    const e = suave(v.p), pie = r.pies[v.i];
+    pie.x = v.de.x + (h.x + r.vx * resta - v.de.x) * e;
+    pie.z = v.de.z + (h.z + r.vz * resta - v.de.z) * e;
+    pie.yaw = v.de.yaw + difAng(v.de.yaw, rot) * e;
+    alzado[v.i] = Math.sin(v.p * Math.PI) * ANIM.altura;
+    if(v.p >= 1) r.vuelo = null;
+  }
+
+  // ---- postura según la acción ----
+  const resp = Math.sin(r.t * 2.1);
+  const apoyo = r.vuelo ? (r.vuelo.i ? -1 : 1) : 0;                 // se inclina sobre el pie firme
+  let cad = ANIM.cadera + resp * ANIM.respira * 0.5 - (r.vuelo ? 0 : 0.3);
+  let tx = andando ? 0.09 : 0.02 + resp * 0.012, ty = clamp(difAng(rot, d.face) * 0.5, -0.5, 0.5), tz = -apoyo * 0.05;
+  let cx = 0, cy = clamp(difAng(rot, d.face) - ty, -0.7, 0.7), cz = 0;
+  // brazos: [hombro x, hombro z, codo x] -> izquierdo y derecho
+  const adelante = i => ((r.pies[i].x - d.x) * sin + (r.pies[i].z - d.z) * cos) / S;
+  const br = [0, 1].map(i => {
+    const sw = andando ? clamp(adelante(i) * 0.07, -0.55, 0.55) : resp * 0.03;
+    return [sw, (i ? 1 : -1) * 0.06, -0.22 - Math.abs(sw) * 0.5];
+  });
+  if(andando) ty += clamp((adelante(0) - adelante(1)) * 0.009, -0.14, 0.14);
+  else if(d.pose === 'idle') cy += Math.round(Math.sin(r.t * 0.6) * 2) * 0.22;   // barrido de servomotor
+  let rapidez = 11;
+
+  if(d.pose === 'stomp'){
+    const sube = suave(u / 0.24), baja = suave((u - 0.24) / 0.1), rec = suave((u - 0.55) / 0.45);
+    const arriba = sube * (1 - baja), impacto = baja * (1 - rec);
+    alzado[r.pieGolpe] += arriba * ANIM.pisotonAlto;
+    cad += arriba * 1 - impacto * 7;
+    tx += -arriba * 0.16 + impacto * 0.32; tz += arriba * 0.1 * (r.pieGolpe ? 1 : -1);
+    br.forEach((b, i) => { b[0] = -arriba * 2.4 - impacto * 0.5; b[1] = (i ? 1 : -1) * (0.15 + arriba * 0.4); b[2] = -0.3 - arriba * 1.1; });
+    cx = impacto * 0.25; rapidez = 24;
+    if(baja >= 1 && !r.golpe){
+      r.golpe = true; shake = Math.max(shake, 0.3);
+      ring(r.pies[r.pieGolpe].x, r.pies[r.pieGolpe].z, 38, 0xd2b48c); boom(r.pies[r.pieGolpe].x, 3, r.pies[r.pieGolpe].z, 26, 0xd2b48c, 0.35);
+    }
+  } else if(d.pose === 'sky' || d.pose === 'laser'){
+    const carga = suave(u / 0.18), fin = suave((u - 0.7) / 0.3), f = carga * (1 - fin);
+    const retroceso = Math.sin(clamp((u - 0.18) * 5, 0, 1) * Math.PI);
+    cad -= f * 4; tx += -f * 0.12 - retroceso * 0.1; cx = -f * 0.5;
+    br[1] = [-f * 2.95 + retroceso * 0.25, 0.1, -0.1 - (1 - f) * 0.3];
+    br[0] = [-f * 1.1, -0.15 - f * 0.25, -0.3 - f * 1.4]; rapidez = 20;
+  } else if(d.pose === 'wave'){
+    const vaiven = Math.sin(r.t * 10);
+    br[1] = [0, 2.4 + vaiven * 0.35, -0.25 - vaiven * 0.3];
+    br[0] = [0.1, -0.12, -0.35];
+    cz = -0.14 + vaiven * 0.04; tz -= 0.04;
+  }
+  if(d.muerto){ cad = 31; tx = 0.5; cx = 0.5; br.forEach((b, i) => { b[0] = -0.35; b[1] = (i ? 1 : -1) * 0.25; b[2] = -0.15; }); rapidez = 3; }
+
+  const k = Math.min(1, dt * rapidez * d.tempo);
+  const ir = (o, x, y, z) => { o.rotation.x += (x - o.rotation.x) * k; o.rotation.y += (y - o.rotation.y) * k; o.rotation.z += (z - o.rotation.z) * k; };
+  r.alto = r.alto === undefined ? cad : r.alto + (cad - r.alto) * k;
+  r.lado = (r.lado || 0) + (apoyo * 2 - (r.lado || 0)) * Math.min(1, dt * 8);
+  r.torso.position.set(r.lado, r.alto, 0);
+  r.torso.scale.y = 1 + resp * 0.006;
+  ir(r.torso, tx, ty, tz); ir(r.cabeza, cx, cy, cz);
+  r.brazos.forEach((b, i) => { ir(b.hombro, br[i][0], 0, br[i][1]); ir(b.codo, br[i][2], 0, 0); });
+
+  // ---- cinemática inversa de las piernas ----
+  r.piernas.forEach((p, i) => {
+    const wx = (r.pies[i].x - d.x) / S, wz = (r.pies[i].z - d.z) / S;
+    const hx = p.lado * 12 + r.lado * 0.6;
+    p.cadera.position.set(hx, r.alto, 0);
+    const vx = wx * cos - wz * sin - hx, vy = 11 + alzado[i] - r.alto, vz = wx * sin + wz * cos;
+    const roll = Math.atan2(vx, -vy), abajo = Math.hypot(vx, vy);
+    const dist = clamp(Math.hypot(abajo, vz), 8, 37.99);
+    const t1 = Math.atan2(vz, abajo) + Math.acos(clamp((256 + dist * dist - 484) / (32 * dist), -1, 1));
+    const dobla = Math.PI - Math.acos(clamp((740 - dist * dist) / 704, -1, 1));
+    p.cadera.rotation.set(-t1, 0, roll);
+    p.rodilla.rotation.x = dobla;
+    p.pie.rotation.set(t1 - dobla, difAng(rot, r.pies[i].yaw), -roll);
+  });
+  return rot;
+}
+
+// =====================================================================
 //  VIDA, FASE 2 Y DAÑO
 // =====================================================================
 function pct(){
@@ -330,7 +488,7 @@ function awakenNpcPhase2(){
   shake = Math.max(shake, .95);
   bossFill.style.background = 'linear-gradient(#ff4d4d,#8b00ff)';
   say('¡DESPERTAR 10,000%! 400,000 HP y furia máxima.', 5);
-  log('🔥 ¡El Coloso llegó al 20% y subió a 400,000 HP (x2 velocidad y ataques)!');
+  log('🔥 ¡El Coloso llegó al 20% y subió a 400,000 HP (x1.5 velocidad de movimiento y ataques)!');
   syncHpBar();
 }
 
@@ -359,13 +517,12 @@ function hurtNpc(dmg, silent){
 // =====================================================================
 function doAction(a){
   if(npc.dead) return;
-  const cdScale = npc.phase2 ? COLOSO_CFG.cdMultFase2 : 1;
   const dmgScale = npc.phase2 ? COLOSO_CFG.dmgMultFase2 : 1;
 
   if(a === 'pisoton' && npc.cd.pisoton <= 0){
-    npc.cd.pisoton = COLOSO_CFG.cdPisoton * cdScale;
+    npc.cd.pisoton = COLOSO_CFG.cdPisoton;
     npc.pose = 'stomp';
-    npc.poseT = .7 * cdScale;
+    npc.poseT = .7 / (npc.phase2 ? COLOSO_CFG.velocidadFase2 : 1);
     ring(npc.x, npc.z, 110, 0xffb347);
     shake = Math.max(shake, .4);
     let hit = 0;
@@ -383,9 +540,9 @@ function doAction(a){
   } else if(a === 'laser_al_cielo' && npc.cd.laser <= 0){
     const target = buscarAmenazaCercana();
     if(!target) return;
-    npc.cd.laser = COLOSO_CFG.cdLaser * cdScale;
+    npc.cd.laser = COLOSO_CFG.cdLaser;
     npc.pose = 'sky';
-    npc.poseT = 1 * cdScale;
+    npc.poseT = 1 / (npc.phase2 ? COLOSO_CFG.velocidadFase2 : 1);
     beam(npc.x, 70, npc.z, npc.x, 700, npc.z, 0x66f0ff, 5, .6);
     shake = Math.max(shake, .25);
     beam(npc.x, 110, npc.z, target.x, target.h * .6, target.z, 0x66f0ff, 6, .35);
@@ -411,12 +568,12 @@ function doAction(a){
 //  ACTUALIZACIÓN Y ANIMACIÓN
 // =====================================================================
 function updateNpc(dt){
-  const cdRate = npc.phase2 ? 2 : 1;
-  const moveSpd = npc.phase2 ? COLOSO_CFG.velFase2 : COLOSO_CFG.velBase;
+  const cdRate = npc.phase2 ? COLOSO_CFG.velocidadFase2 : 1;
+  const moveSpd = COLOSO_CFG.velBase * cdRate;
   npc.poseT -= dt;
   npc.shield -= dt;
   npc.rest -= dt;
-  for(const k in npc.cd) npc.cd[k] -= dt * cdRate;
+  for(const k in npc.cd) npc.cd[k] -= dt * (k === 'escudo' ? 1 : cdRate);   // el escudo recarga como en fase 1
 
   if(!npc.dead && npc.hp < npc.max){
     if(npc.hitTimer > 0){
@@ -425,7 +582,7 @@ function updateNpc(dt){
       npc.regenTick += dt;
       if(npc.regenTick >= COLOSO_CFG.regenInterval){
         npc.regenTick -= COLOSO_CFG.regenInterval;
-        npc.hp = Math.min(npc.max, npc.hp + npc.max * COLOSO_CFG.regenPctPorCiclo);
+        npc.hp = Math.min(npc.max, npc.hp + COLOSO_CFG.hpBase * COLOSO_CFG.regenPctPorCiclo);
         syncHpBar();
       }
     }
@@ -444,7 +601,7 @@ function updateNpc(dt){
     }
     if(d < 130 && npc.cd.pisoton <= 0){
       doAction('pisoton');
-    } else if(npc.cd.laser <= 0 && Math.random() < dt * (npc.phase2 ? 1.2 : 0.6)){
+    } else if(npc.cd.laser <= 0 && Math.random() < dt * 0.6 * (npc.phase2 ? COLOSO_CFG.velocidadFase2 : 1)){
       doAction('laser_al_cielo');
     } else if(npc.hp < npc.max * 0.5 && npc.shield <= 0 && npc.cd.escudo <= 0){
       doAction('escudo');
@@ -473,22 +630,47 @@ function updateNpc(dt){
 function syncNpc(dt){
   const n = npc;
   if(!n.mesh) return;
-  const u = n.mesh.userData, k = Math.min(1, dt * 14), sw = Math.sin(T * (n.phase2 ? 12 : 6));
-  n.rot = turn(n.rot, n.face, Math.min(1, dt * (n.phase2 ? 14 : 8)));
+  n.mesh.position.set(n.x, 0, n.z);
+  n.rot = animarColoso(n.mesh, n.mesh.userData, {
+    x: n.x, z: n.z, rot: n.rot, face: n.face, pose: n.pose, poseT: Math.max(0, n.poseT),
+    tempo: n.phase2 ? COLOSO_CFG.velocidadFase2 : 1, muerto: n.dead
+  }, dt);
   n.mesh.rotation.y = n.rot;
-  const walking = n.pose === 'walk';
-  n.mesh.position.set(n.x, walking ? Math.abs(sw) * 2 : 0, n.z);
-  const armX = {stomp: -2.6, laser: -1.5, sky: -3.0, wave: 0};
-  const aL = n.pose in armX ? armX[n.pose] : walking ? sw * .5 : .08;
-  const aR = n.pose in armX ? armX[n.pose] : walking ? -sw * .5 : .08;
-  u.armL.rotation.x += (aL - u.armL.rotation.x) * k;
-  u.armR.rotation.x += (aR - u.armR.rotation.x) * k;
-  const rz = n.pose === 'wave' ? 2.4 + Math.sin(T * 10) * .35 : 0;
-  u.armR.rotation.z += (rz - u.armR.rotation.z) * k;
-  u.legL.rotation.x += ((walking ? -sw * .6 : 0) - u.legL.rotation.x) * k;
-  u.legR.rotation.x += ((walking ? sw * .6 : 0) - u.legR.rotation.x) * k;
   if(shieldMesh){
     shieldMesh.visible = n.shield > 0;
     shieldMesh.position.set(n.x, 76, n.z);
   }
 }
+
+// =====================================================================
+//  DIÁLOGOS (se conectan aquí sin modificar interprete.js ni game.js)
+// =====================================================================
+const DIALOGOS = {
+  despedida: {re: /\b(adios|chao|chau|bye|hasta luego|hasta pronto|nos vemos)\b/, accion: 'saludar',
+    frases: ['¡Que te vaya bien jugador!', '¡Hasta la próxima mi querido amigo!']},
+  estado: {re: /\b(como (estas|esta|te encuentras|te sientes|andas|te va)|que tal)\b/, accion: 'nada',
+    frases: ['Bien, tratando de sobrevivir...', 'Solo otro día más peleando...']},
+  saludo: {re: /\b(hola|holaa|holi|holis|ola|hello|hey|buenas|buenos dias|saludos|saluda)\b/, accion: 'saludar',
+    frases: ['¡Hola mi amigo!', '¡Hola jugador detrás de la pantalla!']}
+};
+const buscarDialogo = texto => Object.values(DIALOGOS).find(x => x.re.test(normTexto(texto)));
+
+(function conectarDialogos(){
+  const decidirOriginal = decidirColoso, entidadOriginal = entidadLocal;
+  decidirColoso = async function(ctx){
+    const dlg = buscarDialogo(ctx.jugador_escribio);
+    if(dlg) return {accion: dlg.accion, dice: dlg.frases[Math.floor(Math.random() * dlg.frases.length)]};
+    const d = await decidirOriginal(ctx);
+    if(d.dice === 'Te observo.') d.dice = '';
+    return d;
+  };
+  // "hola coloso" o "adiós coloso" no deben invocar al Coloso Aliado
+  entidadLocal = function(texto){
+    if(buscarDialogo(texto)){
+      let resto = normTexto(texto);
+      Object.values(DIALOGOS).forEach(x => { resto = resto.replace(new RegExp(x.re.source, 'g'), ''); });
+      if(!resto.replace(/\b(coloso|amigo|mi|y|tu|hoy)\b/g, '').trim()) return null;
+    }
+    return entidadOriginal(texto);
+  };
+})();
