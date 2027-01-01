@@ -495,7 +495,7 @@ function update(e, dt){
 
 window.ENTIDADES.myers = {
   nombre: 'Michael Myers',
-  alias: ['michael myers', 'myers'],
+  alias: ['michael myers', 'myers', 'viernes 13'],
   descripcion: 'asesino enmascarado con mono azul oscuro y cuchillo de cocina',
   tipo: 'unidad',
   hp: CFG.hp, dmg: CFG.dmg, rate: CFG.cadencia, rng: 0, spd: CFG.vel, r: 8,

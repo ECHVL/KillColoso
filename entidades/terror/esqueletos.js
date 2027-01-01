@@ -219,7 +219,7 @@ function skDesarmar(e){
     h.position.copy(centro).applyMatrix4(m.matrixWorld);
     m.getWorldQuaternion(h.quaternion); m.getWorldScale(esc); h.scale.copy(esc);
     const medio = caja.getSize(new THREE.Vector3()).multiply(esc).multiplyScalar(0.5);
-    m.removeFromParent();
+    if(m.parent) m.parent.remove(m);
     m.position.copy(centro).negate(); m.quaternion.identity(); m.scale.set(1, 1, 1);
     h.add(m); g.add(h);
     const a = rnd(0, 6.28), f = rnd(8, 34);
@@ -290,7 +290,9 @@ window.ENTIDADES.esqueletos = {
 
   onDestroy(e){
     if(e.hp > 0) return;                       // reinicio de partida: sin restos
-    if(e.estado !== 'esperando') skDesarmar(e);
+    if(e.estado !== 'esperando'){
+      try { skDesarmar(e); } catch(err){ console.error(err); }   // un fallo aquí nunca traba el juego
+    }
     if(!ents.some(o => o !== e && o.key === 'esqueletos')) log('💀 La horda de esqueletos ha caído...');
   },
 
