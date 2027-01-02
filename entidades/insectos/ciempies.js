@@ -21,7 +21,7 @@ window.ENTIDADES.ciempies = {
     'ciempies', 'cienpies', 'milpies', 'centipede', 'ciempies gigante', 'bicho largo'
   ],
   descripcion: 'ciempiés gigante que persigue como un gusano de Slither.io: cuerpo que sigue el rastro de la cabeza, ondulación y patas con cinemática inversa',
-  tipo: 'unidad', hp: 2000, dmg: 85, rate: 0.85, rng: 16, spd: 48, r: 30,
+  tipo: 'unidad', hp: 1500, dmg: 65, rate: 0.85, rng: 16, spd: 48, r: 30,
   spawnPadding: 92,
   spawnCenterBias: 0.65,
   movimientoPropio: true,        // el juego no lo mueve: lo mueve este archivo
