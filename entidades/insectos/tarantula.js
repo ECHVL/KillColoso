@@ -275,7 +275,7 @@ window.ENTIDADES.arana = {
   alias: ['araña', 'arana', 'arañas', 'tarantula', 'tarántula', 'tarantulas', 'aracnido', 'arácnido', 'aracnidos', 'spider'],
   descripcion: 'tarántula gigante',
   tipo: 'unidad', count: 1, spawnPadding: 60,
-  hp: 1650, dmg: 70, rate: 1, rng: 14, spd: 60, r: 22,
+  hp: 1650, dmg: 75, rate: 1, rng: 14, spd: 60, r: 22,
   build: arBuild,
 
   init(e){

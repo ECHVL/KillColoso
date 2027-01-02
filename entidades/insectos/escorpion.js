@@ -275,7 +275,7 @@ window.ENTIDADES.escorpion = {
   alias: ['escorpion', 'escorpión', 'alacran', 'alacrán', 'escorpiones', 'alacranes', 'scorpion'],
   descripcion: 'escorpión gigante con veneno',
   tipo: 'unidad', count: 1, spawnPadding: 60,
-  hp: 1650, dmg: 70, rate: 1, rng: 8, spd: 58, r: 18,
+  hp: 1650, dmg: 75, rate: 1, rng: 8, spd: 58, r: 18,
   build: ecBuild,
 
   init(e){
